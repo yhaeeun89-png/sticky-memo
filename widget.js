@@ -1,5 +1,6 @@
 // 스티커 메모 위젯 (Scriptable)
-// - 앱에서 실행: 로그인 / 위젯에 띄울 메모 고르기 / 미리보기
+// - 앱에서 실행: 로그인 / 위젯에 띄울 메모 고르기 / 미리보기 / 일정 동기화
+// - 일정 연동: 날짜·요일이 적힌 줄 → 기본 캘린더 + 기본 미리 알림 (양방향 완료 체크)
 // - 위젯 Parameter: [메모 코드(8자리) 또는 첫 줄 단어] [글자 크기]
 //   예) a1b2c3d4 크게   /   장보기 18   /   크게   (메모를 비우면 가장 최근 메모)
 //   글자 크기: 아주작게·작게·보통·크게·아주크게 또는 숫자(9~28)
@@ -266,9 +267,249 @@ async function buildWidget(param, family) {
   }
 }
 
+// ---------- 한국어 날짜·시간 인식 ----------
+// 날짜(12/10, 12월 10일, 2027.1.5)·상대(오늘/내일/모레/글피)·요일(화요일, (화), 다음주 화요일)이 있어야 일정으로 봄.
+// 시간만 있는 줄은 무시(예: "3:3 경찰과 도둑" 같은 오인식 방지).
+const WD = { '일': 0, '월': 1, '화': 2, '수': 3, '목': 4, '금': 5, '토': 6 };
+function parseWhen(text, now) {
+  now = now || new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let date = null, spans = [];
+  const take = (m) => spans.push([m.index, m.index + m[0].length]);
+  let m;
+  // 1) 연.월.일 / 월/일 / 월.일
+  // 슬래시(12/10)는 느슨하게, 점(12.10)은 앞뒤가 띄어쓰기일 때만 (v1.2, 3.5배속 같은 오인식 방지)
+  if ((m = /(?<![\w.])((20\d{2})[./-])?(1[0-2]|0?[1-9])\s*\/\s*(3[01]|[12]\d|0?[1-9])(?![\d:.\/])/.exec(text)) ||
+      (m = /(?<![\w.])((20\d{2})[.-])?(1[0-2]|0?[1-9])\.(3[01]|[12]\d|0?[1-9])\.?(?=$|\s|\()/.exec(text))) {
+    const y = m[2] ? +m[2] : null, mo = +m[3] - 1, d = +m[4];
+    date = new Date(y || today.getFullYear(), mo, d);
+    if (!y && date < new Date(today.getTime() - 30 * 864e5)) date.setFullYear(date.getFullYear() + 1);
+    take(m);
+  }
+  // 2) N월 N일
+  if (!date && (m = /((20\d{2})\s*년\s*)?(1[0-2]|0?[1-9])\s*월\s*(3[01]|[12]\d|0?[1-9])\s*일/.exec(text))) {
+    const y = m[2] ? +m[2] : null;
+    date = new Date(y || today.getFullYear(), +m[3] - 1, +m[4]);
+    if (!y && date < new Date(today.getTime() - 30 * 864e5)) date.setFullYear(date.getFullYear() + 1);
+    take(m);
+  }
+  // 3) 오늘·내일·모레·글피
+  if (!date && (m = /(오늘|내일|낼|모레|글피)/.exec(text))) {
+    const add = { '오늘': 0, '내일': 1, '낼': 1, '모레': 2, '글피': 3 }[m[1]];
+    date = new Date(today.getTime()); date.setDate(date.getDate() + add); take(m);
+  }
+  // 4) (이번주|다음주|다다음주)? X요일 / (X)
+  if (!date && (m = /(이번\s*주|담주|다음\s*주|다다음\s*주)?\s*([월화수목금토일])요일|(이번\s*주|담주|다음\s*주|다다음\s*주)?\s*\(([월화수목금토일])\)/.exec(text))) {
+    const wk = (m[1] || m[3] || '').replace(/\s/g, '');
+    const target = WD[m[2] || m[4]];
+    let d = new Date(today.getTime());
+    if (wk === '다음주' || wk === '담주' || wk === '다다음주') {
+      // 다음 주 월요일 기준
+      const toMon = ((8 - d.getDay()) % 7) || 7;
+      d.setDate(d.getDate() + toMon + (wk === '다다음주' ? 7 : 0));
+      d.setDate(d.getDate() + ((target + 6) % 7)); // 월=0 … 일=6
+    } else if (wk === '이번주') {
+      const mon = new Date(d.getTime()); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      d = mon; d.setDate(mon.getDate() + ((target + 6) % 7));
+    } else {
+      d.setDate(d.getDate() + ((target - d.getDay() + 7) % 7)); // 오늘 포함 다가오는 그 요일
+    }
+    date = d; take(m);
+  } else if (date && (m = /\(?([월화수목금토일])(요일|\))/.exec(text))) {
+    take(m); // "12/10(수)" 의 요일 표기는 지우기만
+  }
+  if (!date) return null;
+
+  // 시간
+  let h = null, mi = 0;
+  if ((m = /(오전|오후|아침|낮|저녁|밤|새벽)?\s*(2[0-3]|[01]?\d):([0-5]\d)(?!\d)/.exec(text))) {
+    h = +m[2]; mi = +m[3]; h = ampm(m[1], h, true); take(m);
+  } else if ((m = /(오전|오후|아침|낮|저녁|밤|새벽)?\s*(1[0-2]|[1-9]|1[3-9]|2[0-4])\s*시\s*(?:(반)|([0-5]?\d)\s*분)?/.exec(text))) {
+    h = +m[2]; mi = m[3] ? 30 : (m[4] ? +m[4] : 0); h = ampm(m[1], h, false); take(m);
+  }
+  if (h != null) date.setHours(h, mi, 0, 0);
+
+  // 제목: 날짜·시간 표기를 뺀 나머지
+  let title = text;
+  spans.sort((a, b) => b[0] - a[0]).forEach(([a, b]) => { title = title.slice(0, a) + ' ' + title.slice(b); });
+  title = title.replace(/[@~\-–,·|]+\s*$/, '').replace(/^\s*[@~\-–,·|]+/, '').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
+  return { date, hasTime: h != null, title: title || text.trim() };
+}
+function ampm(word, h, colon) {
+  if (word === '오후' || word === '저녁' || word === '밤') return h < 12 ? h + 12 : h;
+  if (word === '낮') return h < 6 ? h + 12 : h;
+  if (word === '오전' || word === '아침' || word === '새벽') return h === 12 ? 0 : h;
+  if (colon) return h;
+  if (h >= 1 && h <= 7) return h + 12; // "3시 회의" → 오후 3시
+  return h === 24 ? 0 : h;
+}
+
+// ---------- 일정 연동: 메모 ⇄ 미리 알림 + 캘린더 ----------
+const SYNC_STATE = fm.joinPath(fm.documentsDirectory(), 'stickymemo-calsync.json');
+const MARK = '🗒 스티커 메모 #';
+function loadState() { try { return fm.fileExists(SYNC_STATE) ? JSON.parse(fm.readString(SYNC_STATE)) : { seen: {}, map: {}, last: 0, lock: 0 }; } catch (e) { return { seen: {}, map: {}, last: 0, lock: 0 }; } }
+function saveState(st) { try { fm.writeString(SYNC_STATE, JSON.stringify(st)); } catch (e) {} }
+function hash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(16); }
+const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+
+// 메모에서 날짜 있는 줄 뽑기 → {key, title, date, hasTime, todo, done}
+function datedLines(note) {
+  const out = [], count = {};
+  for (const l of toLines(note.html)) {
+    if (l.hr || !(l.t || '').trim()) continue;
+    const w = parseWhen(l.t);
+    if (!w) continue;
+    const base = note.id + ':' + norm(w.title);
+    count[base] = (count[base] || 0) + 1;
+    const key = hash(base + '#' + count[base]);
+    out.push({ key, noteId: note.id, title: w.title, date: w.date, hasTime: w.hasTime, todo: !!l.todo, done: !!l.done, raw: norm(decode(l.t)) });
+  }
+  return out;
+}
+
+// 메모 HTML 안 해당 체크박스 줄의 완료 상태 바꾸기 (사진 포함 원본 그대로 보존)
+function setDoneInHtml(html, noteId, key, done) {
+  const count = {};
+  let changed = false;
+  const out = html.replace(/<div class="(todo[^"]*)"([^>]*)>([\s\S]*?)<\/div>/g, (all, cls, rest, inner) => {
+    const text = decode(inner);
+    const w = parseWhen(text);
+    if (!w) return all;
+    const base = noteId + ':' + norm(w.title);
+    count[base] = (count[base] || 0) + 1;
+    if (hash(base + '#' + count[base]) !== key) return all;
+    const isDone = /\bdone\b/.test(cls);
+    if (isDone === done) return all;
+    changed = true;
+    const c = done ? cls + ' done' : cls.replace(/\s*\bdone\b/g, '');
+    return `<div class="${c}"${rest}>${inner}</div>`;
+  });
+  return changed ? out : null;
+}
+async function patchHtml(t, id, html) {
+  const r = new Request(BASE(t.uid) + '/' + encodeURIComponent(id) + '?updateMask.fieldPaths=html&updateMask.fieldPaths=updated');
+  r.method = 'PATCH'; r.headers = { Authorization: 'Bearer ' + t.token, 'Content-Type': 'application/json' };
+  const now = Date.now();
+  r.body = JSON.stringify({ fields: { html: { stringValue: html }, updated: { integerValue: String(now) } } });
+  await r.loadJSON();
+  return now;
+}
+async function fetchRawHtml(t, id) {
+  const r = new Request(BASE(t.uid) + '/' + encodeURIComponent(id));
+  r.headers = { Authorization: 'Bearer ' + t.token };
+  const j = await r.loadJSON();
+  return (j.fields && j.fields.html && j.fields.html.stringValue) || '';
+}
+
+function endOf(d, hasTime) { return hasTime ? new Date(d.getTime() + 60 * 60 * 1000) : d; }
+function sameDue(m, it) { return m.due === it.date.getTime() && !!m.hasTime === !!it.hasTime; }
+
+async function calSync(opts) {
+  opts = opts || {};
+  const st = loadState();
+  const now = Date.now();
+  if (!opts.force && now - (st.last || 0) < 4 * 60 * 1000) return { skipped: 'recent' };  // 위젯 여러 개가 동시에 돌 때 한 번만
+  if (now - (st.lock || 0) < 90 * 1000) return { skipped: 'busy' };
+  st.lock = now; saveState(st);
+  const log = { added: 0, updated: 0, removed: 0, completed: 0, memo: 0 };
+  try {
+    const t = await getToken();
+    if (!t) return { skipped: 'login' };
+    const remCal = await Calendar.defaultForReminders();
+    const evCal = await Calendar.defaultForEvents();
+    const reminders = await Reminder.all([remCal]);
+    const remById = {}, remByMark = {};
+    for (const r of reminders) { remById[r.identifier] = r; const k = (r.notes || '').split(MARK)[1]; if (k) remByMark[k.trim()] = r; }
+    const evFrom = new Date(now - 120 * 864e5), evTo = new Date(now + 500 * 864e5);
+    const events = await CalendarEvent.between(evFrom, evTo, [evCal]);
+    const evById = {}, evByMark = {};
+    for (const e of events) { evById[e.identifier] = e; const k = (e.notes || '').split(MARK)[1]; if (k) evByMark[k.trim()] = e; }
+
+    // ① 미리 알림에서 완료/해제한 것 → 메모에 반영할 목록
+    const writeback = {}; // noteId → [{key, done}]
+    for (const [key, m] of Object.entries(st.map)) {
+      const r = m.rid && remById[m.rid] || remByMark[key];
+      if (!r) continue;
+      if (m.todo && r.isCompleted !== !!m.done) (writeback[m.noteId] = writeback[m.noteId] || []).push({ key, done: r.isCompleted });
+    }
+
+    // ② 바뀐 메모만 다시 읽기
+    const list = await listLite(t);
+    const alive = new Set(list.map(n => n.id));
+    let budget = opts.full ? 9999 : 6;
+    for (const n of list) {
+      const changed = (st.seen[n.id] || 0) !== n.updated;
+      if (!changed && !writeback[n.id]) continue;
+      if (budget-- <= 0) break;
+      let updated = n.updated;
+      if (writeback[n.id]) {
+        let html = await fetchRawHtml(t, n.id), dirty = false;
+        for (const wb of writeback[n.id]) { const h = setDoneInHtml(html, n.id, wb.key, wb.done); if (h) { html = h; dirty = true; } }
+        if (dirty) { updated = await patchHtml(t, n.id, html); log.memo++; }
+        html = null;
+      }
+      const note = await fetchOne(t, n.id);
+      const items = datedLines(note);
+      const keys = new Set(items.map(i => i.key));
+      for (const it of items) {
+        let m = st.map[it.key];
+        const mark = MARK + it.key;
+        const notes = '메모: ' + it.raw + '\n' + mark;
+        // 미리 알림
+        let r = (m && m.rid && remById[m.rid]) || remByMark[it.key];
+        const userDeletedR = m && m.rid && !r;  // 미리 알림 앱에서 직접 지운 건 다시 만들지 않음
+        if (!r && !it.done && !userDeletedR && !(m && m.rOff)) { r = new Reminder(); r.calendar = remCal; log.added++; }
+        if (r) {
+          const due = new Date(it.date.getTime());
+          if (r.title !== it.title || !m || !sameDue(m, it) || r.notes !== notes) {
+            r.title = it.title; r.notes = notes; r.dueDate = due; r.dueDateIncludesTime = it.hasTime;
+            if (it.hasTime && !(m && sameDue(m, it))) { try { r.removeAllAlarms && r.removeAllAlarms(); r.addAlarm(Alarm.absolute(due)); } catch (e) {} }
+            if (m) log.updated++;
+          }
+          if (it.todo && r.isCompleted !== it.done) { r.isCompleted = it.done; if (it.done) log.completed++; }
+          r.save();
+        }
+        // 캘린더
+        let e = (m && m.eid && evById[m.eid]) || evByMark[it.key];
+        const inRange = it.date >= evFrom && it.date <= evTo;
+        const userDeletedE = m && m.eid && !e && inRange;  // 캘린더에서 직접 지운 건 다시 만들지 않음
+        if (!e && !(it.done && !m) && !userDeletedE && !(m && m.eOff)) { e = new CalendarEvent(); e.calendar = evCal; }
+        if (e) {
+          if (e.title !== it.title || !m || !sameDue(m, it) || e.notes !== notes) {
+            e.title = it.title; e.notes = notes; e.isAllDay = !it.hasTime;
+            e.startDate = new Date(it.date.getTime()); e.endDate = endOf(it.date, it.hasTime);
+            e.save();
+          }
+        }
+        st.map[it.key] = { noteId: n.id, rid: r ? r.identifier : null, eid: e ? e.identifier : null, rOff: !!(userDeletedR || (m && m.rOff)), eOff: !!(userDeletedE || (m && m.eOff)), due: it.date.getTime(), hasTime: it.hasTime, todo: it.todo, done: it.done };
+      }
+      // 메모에서 지워진 줄 → 일정도 삭제
+      for (const [key, m] of Object.entries(st.map)) {
+        if (m.noteId !== n.id || keys.has(key)) continue;
+        const r = (m.rid && remById[m.rid]) || remByMark[key]; if (r) { try { r.remove(); } catch (e) {} }
+        const e = (m.eid && evById[m.eid]) || evByMark[key]; if (e) { try { e.remove(); } catch (er) {} }
+        delete st.map[key]; log.removed++;
+      }
+      st.seen[n.id] = updated;
+    }
+    // ③ 지운 메모 → 그 메모의 일정 모두 삭제
+    for (const [key, m] of Object.entries(st.map)) {
+      if (alive.has(m.noteId)) continue;
+      const r = (m.rid && remById[m.rid]) || remByMark[key]; if (r) { try { r.remove(); } catch (e) {} }
+      const e = (m.eid && evById[m.eid]) || evByMark[key]; if (e) { try { e.remove(); } catch (er) {} }
+      delete st.map[key]; delete st.seen[m.noteId]; log.removed++;
+    }
+    st.last = Date.now();
+    return log;
+  } finally {
+    st.lock = 0; saveState(st);
+  }
+}
+
 // ---------- 실행 ----------
 if (config.runsInWidget) {
   let w;
+  try { await calSync(); } catch (e) {}  // 일정 연동 (몇 분에 한 번만 실제로 돌아요)
   try { w = await buildWidget(args.widgetParameter, config.widgetFamily); }
   catch (e) { w = message('위젯 오류', String(e && e.message || e).slice(0, 80)); }
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
@@ -284,6 +525,7 @@ if (config.runsInWidget) {
     a.message = '메모를 고르면 코드가 복사돼요.\n홈 화면 위젯을 길게 눌러 → 위젯 편집 → Parameter 칸에 붙여넣으세요.';
     const list = notes.slice(0, 30);
     list.forEach(n => a.addAction(title(n).slice(0, 40)));
+    a.addAction('📅 지금 일정 동기화');
     a.addDestructiveAction('로그아웃');
     a.addCancelAction('닫기');
     const i = await a.presentSheet();
@@ -300,7 +542,14 @@ if (config.runsInWidget) {
       ok.message = '「' + title(n) + '」 · 글자 ' + labels[si] + '\n\n위젯 편집 → Parameter 에 붙여넣으세요.\n나중에 크기만 바꾸려면 코드 뒤의 단어를 작게·크게·아주크게 또는 숫자(예: 18)로 고치면 돼요.';
       ok.addAction('미리보기'); ok.addCancelAction('확인');
       if (await ok.presentAlert() === 0) { const w = render(n, 'medium', false, SIZE_WORDS[word]); await w.presentMedium(); }
-    } else if (i === list.length) { Keychain.remove(KC); const o = new Alert(); o.title = '로그아웃했어요'; o.addAction('확인'); await o.present(); }
+    } else if (i === list.length) {
+      let msg;
+      try {
+        const r = await calSync({ force: true, full: true });
+        msg = r.skipped ? '잠시 후 다시 해주세요 (' + r.skipped + ')' : `새로 등록 ${r.added} · 수정 ${r.updated} · 삭제 ${r.removed}\n완료 처리 ${r.completed} · 메모에 체크 반영 ${r.memo}`;
+      } catch (e) { msg = '실패: ' + (e && e.message || e); }
+      const o = new Alert(); o.title = '일정 동기화'; o.message = msg + '\n\n날짜·요일이 적힌 줄이 기본 캘린더와 기본 미리 알림 목록에 들어가요.'; o.addAction('확인'); await o.present();
+    } else if (i === list.length + 1) { Keychain.remove(KC); const o = new Alert(); o.title = '로그아웃했어요'; o.addAction('확인'); await o.present(); }
   }
 }
 Script.complete();
