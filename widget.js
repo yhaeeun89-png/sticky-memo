@@ -170,6 +170,43 @@ function render(note, family, stale, fontSize) {
   return w;
 }
 
+// ---------- 잠금화면 위젯 ----------
+// accessoryRectangular: 시계 아래 넓은 칸 / accessoryInline: 시계 위 한 줄 / accessoryCircular: 동그라미
+function renderLock(note, family, fontSize) {
+  const w = new ListWidget();
+  w.url = WEB + 'note.html?id=' + encodeURIComponent(note.id);
+  const lines = toLines(note.html).filter(l => !l.hr && (l.t || '').trim());
+  if (family === 'accessoryInline') {
+    // 한 줄 위젯은 iOS가 글자 크기를 고정해요
+    const todo = lines.filter(l => l.todo);
+    const first = todo.find(l => !l.done) || lines[0];
+    w.addText(first ? (first.todo ? '☐ ' : '') + first.t.trim() : '메모 없음');
+    return w;
+  }
+  if (family === 'accessoryCircular') {
+    const todo = lines.filter(l => l.todo), left = todo.filter(l => !l.done).length;
+    const t = w.addText(todo.length ? String(left) : '📝'); t.font = Font.boldSystemFont(fontSize ? Math.min(fontSize + 8, 30) : 22); t.centerAlignText();
+    const s = w.addText(todo.length ? '남은 일' : (lines[0] ? lines[0].t.trim().slice(0, 4) : '')); s.font = Font.systemFont(9); s.centerAlignText();
+    return w;
+  }
+  // accessoryRectangular (약 158×72pt)
+  w.setPadding(0, 0, 0, 0);
+  const size = fontSize || 13;
+  const max = Math.max(1, Math.floor(70 / (size * 1.2 + 1)));
+  let shown = 0, firstText = true;
+  for (const l of lines) {
+    if (shown >= max) break;
+    const t = w.addText(l.todo ? (l.done ? '☑︎ ' : '☐ ') + l.t.trim() : l.t.trim());
+    t.lineLimit = 1;
+    t.font = firstText && !l.todo ? Font.semiboldSystemFont(size) : Font.systemFont(size);
+    if (l.done) t.textOpacity = 0.5;
+    firstText = false; shown++;
+  }
+  if (!shown) w.addText('빈 메모');
+  w.addSpacer();
+  return w;
+}
+
 async function buildWidget(param, family) {
   let res;
   try { res = await fetchNotes(); } catch (e) { res = { error: e }; }
@@ -180,6 +217,7 @@ async function buildWidget(param, family) {
   const { query, size } = parseParam(param);
   const n = pick(notes, query);
   if (!n) return message('메모를 찾을 수 없어요', '"' + query + '"에 맞는 메모가 없어요. 앱에서 다시 골라주세요.');
+  if (String(family).startsWith('accessory')) return renderLock(n, family, size);
   return render(n, family, stale, size);
 }
 
