@@ -44,14 +44,39 @@ async function getToken() {
 
 // ---------- 메모 불러오기 ----------
 const val = v => v == null ? undefined : (v.stringValue ?? (v.integerValue != null ? Number(v.integerValue) : undefined) ?? v.doubleValue ?? v.booleanValue);
+const BASE = uid => `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/users/${uid}/notes`;
+const noImg = h => (h || '').replace(/<img[^>]*>/gi, '<img>'); // 사진 데이터는 위젯 메모리를 터뜨려서 버림
+// 위젯용 가벼운 목록: 사진이 든 본문은 빼고 날짜·색만
+async function listLite(t) {
+  let out = [], page = '';
+  do {
+    const r = new Request(BASE(t.uid) + '?pageSize=300&mask.fieldPaths=updated&mask.fieldPaths=deleted&mask.fieldPaths=color' + (page ? '&pageToken=' + page : ''));
+    r.headers = { Authorization: 'Bearer ' + t.token };
+    const j = await r.loadJSON();
+    for (const d of (j.documents || [])) {
+      const f = d.fields || {};
+      if (val(f.deleted)) continue;
+      out.push({ id: d.name.split('/').pop(), color: val(f.color) || '#FFE5F1', updated: val(f.updated) || 0 });
+    }
+    page = j.nextPageToken;
+  } while (page);
+  return out.sort((a, b) => b.updated - a.updated);
+}
+async function fetchOne(t, id) {
+  const r = new Request(BASE(t.uid) + '/' + encodeURIComponent(id));
+  r.headers = { Authorization: 'Bearer ' + t.token };
+  const txt = noImg(await r.loadString());
+  const f = (JSON.parse(txt).fields) || {};
+  return { id, html: val(f.html) || '', color: val(f.color) || '#FFE5F1', updated: val(f.updated) || 0 };
+}
 async function fetchNotes() {
   const t = await getToken();
   if (!t) return { needLogin: true };
   let notes = [], page = '';
   do {
-    const r = new Request(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/users/${t.uid}/notes?pageSize=200${page ? '&pageToken=' + page : ''}`);
+    const r = new Request(BASE(t.uid) + '?pageSize=100' + (page ? '&pageToken=' + page : ''));
     r.headers = { Authorization: 'Bearer ' + t.token };
-    const j = await r.loadJSON();
+    const j = JSON.parse(noImg(await r.loadString()));
     for (const d of (j.documents || [])) {
       const f = d.fields || {};
       if (val(f.deleted)) continue;
@@ -60,10 +85,11 @@ async function fetchNotes() {
     page = j.nextPageToken;
   } while (page);
   notes.sort((a, b) => b.updated - a.updated);
-  try { fm.writeString(CACHE, JSON.stringify(notes.map(n => ({ ...n, html: n.html.replace(/<img[^>]*>/gi, '<img>') })))); } catch (e) {}
   return { notes };
 }
-function cached() { try { return fm.fileExists(CACHE) ? JSON.parse(fm.readString(CACHE)) : null; } catch (e) { return null; } }
+// 마지막으로 그린 메모를 저장 (인터넷이 끊겼을 때 사용)
+function readCache() { try { return fm.fileExists(CACHE) ? JSON.parse(fm.readString(CACHE)) : {}; } catch (e) { return {}; } }
+function saveCache(key, note) { try { const c = readCache(); c[key] = note; fm.writeString(CACHE, JSON.stringify(c)); } catch (e) {} }
 
 // ---------- 메모 HTML → 줄 ----------
 function decode(s) {
@@ -208,22 +234,39 @@ function renderLock(note, family, fontSize) {
 }
 
 async function buildWidget(param, family) {
-  let res;
-  try { res = await fetchNotes(); } catch (e) { res = { error: e }; }
-  if (res.needLogin) return message('로그인이 필요해요', 'Scriptable 앱에서 이 스크립트를 한 번 실행해 로그인하세요.');
-  let notes = res.notes, stale = false;
-  if (!notes) { notes = cached(); stale = true; if (!notes) return message('연결할 수 없어요', '인터넷 연결을 확인해 주세요.'); }
-  if (!notes.length) return message('메모가 없어요', '눌러서 새 메모를 만들어 보세요.');
   const { query, size } = parseParam(param);
-  const n = pick(notes, query);
-  if (!n) return message('메모를 찾을 수 없어요', '"' + query + '"에 맞는 메모가 없어요. 앱에서 다시 골라주세요.');
-  if (String(family).startsWith('accessory')) return renderLock(n, family, size);
-  return render(n, family, stale, size);
+  const key = (query || '(최근)') + '|' + family;
+  const draw = (n, stale) => String(family).startsWith('accessory') ? renderLock(n, family, size) : render(n, family, stale, size);
+  let note = null;
+  try {
+    const t = await getToken();
+    if (!t) return message('로그인이 필요해요', 'Scriptable 앱에서 이 스크립트를 한 번 실행해 로그인하세요.');
+    const q = query.trim().toLowerCase();
+    if (!q || /^[0-9a-f]{4,}$/.test(q)) {
+      const list = await listLite(t);
+      if (!list.length) return message('메모가 없어요', '눌러서 새 메모를 만들어 보세요.');
+      const hit = q ? list.find(n => n.id.toLowerCase().startsWith(q)) : list[0];
+      if (!hit) return message('메모를 찾을 수 없어요', '"' + query + '" 메모가 지워졌거나 없어요. 앱에서 다시 골라주세요.');
+      note = await fetchOne(t, hit.id);
+    } else {
+      const res = await fetchNotes();
+      note = pick(res.notes || [], query);
+      if (!note) return message('메모를 찾을 수 없어요', '"' + query + '"에 맞는 메모가 없어요. 앱에서 다시 골라주세요.');
+    }
+    saveCache(key, note);
+    return draw(note, false);
+  } catch (e) {
+    const c = readCache()[key];
+    if (c) return draw(c, true);
+    return message('불러오지 못했어요', String(e && e.message || e).slice(0, 80));
+  }
 }
 
 // ---------- 실행 ----------
 if (config.runsInWidget) {
-  const w = await buildWidget(args.widgetParameter, config.widgetFamily);
+  let w;
+  try { w = await buildWidget(args.widgetParameter, config.widgetFamily); }
+  catch (e) { w = message('위젯 오류', String(e && e.message || e).slice(0, 80)); }
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   Script.setWidget(w);
 } else {
