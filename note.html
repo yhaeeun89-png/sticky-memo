@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="스티커 메모">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<title>스티커 메모</title>
+<link rel="stylesheet" href="note.css">
+<style>
+body.web { font-size:17px; -webkit-text-size-adjust:100%; }
+html, body { height:100%; }
+body.web #app { height:100dvh; padding-top: env(safe-area-inset-top); }
+body.web #head { height:48px; opacity:1; padding:0 6px; }
+body.web .ic { width:44px; height:40px; }
+body.web .ic svg { width:20px; height:20px; }
+body.web #bPin, body.web #mPin { display:none; }
+body.web #ed { padding:14px 18px 24px; line-height:1.65; -webkit-overflow-scrolling:touch; }
+body.web #ed .todo { padding-left:31px; }
+body.web #ed .todo::before { width:18px; height:18px; top:.28em; }
+body.web #ed .todo.done::after { left:7.5px; top:calc(.28em + 3px); width:5px; height:10px; }
+body.web #tb { opacity:1; height:auto; min-height:50px; padding:4px 6px calc(4px + env(safe-area-inset-bottom)); justify-content:space-between; }
+body.web .tool { width:40px; height:40px; font-size:17px; }
+body.web .tool svg { width:19px; height:19px; }
+body.web #hexInput { font-size:16px; width:100px; height:36px; }
+body.web .sw { height:38px; }
+body.web .mi { padding:12px 18px; font-size:16px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="head">
+    <button class="ic" id="bNew" title="새 메모 (Ctrl+N)"><svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg></button>
+    <div class="sp"></div>
+    <button class="ic" id="bPin" title="항상 위에 고정"><svg viewBox="0 0 16 16"><path d="M10 1.8l4.2 4.2-2.1.7-2.6 2.6.3 3.2-1.1 1.1-2.6-2.6-3.6 3.6M5.1 8.9 7.1 6.9 9.7 4.3l.3-2.5"/></svg></button>
+    <button class="ic" id="bMenu" title="메뉴"><svg viewBox="0 0 16 16"><circle cx="3" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="13" cy="8" r=".9"/></svg></button>
+    <button class="ic" id="bClose" title="목록으로"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+  </header>
+
+  <div id="menu" hidden>
+    <div class="swatches" id="swatches"></div>
+    <div class="custom">
+      <label class="pick" title="원하는 색을 자유롭게 고르기">
+        <span class="rainbow"></span><span>색 직접 고르기</span>
+        <input type="color" id="colorInput">
+      </label>
+      <input type="text" id="hexInput" maxlength="7" spellcheck="false" placeholder="#FFE5F1" title="색상 코드 입력 후 Enter">
+    </div>
+    <div class="recent" id="recentWrap" hidden><span class="lbl">최근 쓴 색</span><div id="recent"></div></div>
+    <div class="sep"></div>
+    <button class="mi" id="mPin"><span id="mPinTxt">항상 위에 고정</span></button>
+    <button class="mi" id="mList">메모 목록</button>
+    <button class="mi danger" id="mDel">메모 삭제</button>
+  </div>
+
+  <main id="ed" contenteditable="true" spellcheck="false" data-ph="메모를 작성하세요..."></main>
+
+  <footer id="tb">
+    <button class="tool" data-cmd="bold" title="굵게 (Ctrl+B)"><b>B</b></button>
+    <button class="tool" data-cmd="italic" title="기울임꼴 (Ctrl+I)"><i style="font-family:Georgia,serif">I</i></button>
+    <button class="tool" data-cmd="underline" title="밑줄 (Ctrl+U)"><u>U</u></button>
+    <button class="tool" data-cmd="strikeThrough" title="취소선"><s>ab</s></button>
+    <button class="tool" data-cmd="insertUnorderedList" title="글머리 기호"><svg viewBox="0 0 16 16"><circle cx="2.5" cy="4" r=".8"/><circle cx="2.5" cy="8" r=".8"/><circle cx="2.5" cy="12" r=".8"/><path d="M5.5 4h9M5.5 8h9M5.5 12h9"/></svg></button>
+    <span class="vsep"></span>
+    <button class="tool" id="tTodo" title="체크박스 (Ctrl+Shift+C)  ·  줄 맨 앞에 [] + 스페이스로도 가능"><svg viewBox="0 0 16 16"><rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2.2"/><path d="M4.6 8.2l2.3 2.3 4.6-4.8"/></svg></button>
+    <button class="tool" id="tHr" title="구분선 넣기 (Ctrl+Shift+L)  ·  --- 입력 후 Enter로도 가능"><svg viewBox="0 0 16 16"><path d="M1.5 8h13" stroke-width="1.8"/><path d="M4 4h8M4 12h8" opacity=".35"/></svg></button>
+    <span class="vsep"></span>
+    <button class="tool" id="tImg" title="이미지 넣기"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.3" cy="6" r="1.2"/><path d="M1.8 12l4-3.8 3 2.6 2-1.8 3.4 3"/></svg></button>
+    <input type="file" id="fileInput" accept="image/*" hidden>
+  </footer>
+</div>
+<script src="fb.js"></script>
+<script src="web-api.js"></script>
+<script src="common.js"></script>
+<script src="note.js"></script>
+</body>
+</html>

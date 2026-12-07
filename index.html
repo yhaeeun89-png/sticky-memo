@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="스티커 메모">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<title>스티커 메모</title>
+<style>
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; overflow:hidden; }
+body { background:#FFFFFF; color:#1F1F1F; font-family:"Segoe UI","Malgun Gothic","맑은 고딕",sans-serif; display:flex; flex-direction:column; user-select:none; }
+svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; }
+#head { height:40px; display:flex; align-items:center; padding:0 6px; -webkit-app-region:drag; }
+#head .sp { flex:1; }
+.ic { -webkit-app-region:no-drag; width:34px; height:30px; border:0; background:transparent; border-radius:4px; display:grid; place-items:center; color:#444; }
+.ic:hover { background:rgba(0,0,0,.07); }
+h1 { font-size:20px; font-weight:700; margin:2px 18px 12px; }
+.search { margin:0 16px 12px; position:relative; }
+.search input { width:100%; height:34px; border:0; border-bottom:1.5px solid transparent; background:#F0F0F0; border-radius:4px; padding:0 34px 0 10px; font:inherit; font-size:14px; outline:none; }
+.search input:focus { background:#fff; border-bottom-color:#555; box-shadow:0 0 0 1px #ddd inset; }
+.search svg { position:absolute; right:10px; top:9px; color:#666; pointer-events:none; }
+#list { flex:1; overflow-y:auto; padding:0 12px 16px; }
+#list::-webkit-scrollbar { width:8px; } #list::-webkit-scrollbar-thumb { background:#ccc; border-radius:4px; }
+.card { background:var(--bg); color:var(--fg); border-radius:4px; margin:0 4px 10px; padding:8px 14px 12px; position:relative; box-shadow:0 1px 2px rgba(0,0,0,.08); cursor:default; border-top:4px solid var(--head); }
+.card:hover { box-shadow:0 2px 8px rgba(0,0,0,.16); }
+.meta { display:flex; justify-content:flex-end; align-items:center; gap:4px; font-size:11px; color:var(--soft); height:18px; }
+.meta .open { margin-right:auto; font-size:11px; }
+.del { width:24px; height:22px; border:0; background:transparent; color:var(--fg); border-radius:3px; display:none; place-items:center; }
+.card:hover .del { display:grid; }
+.del:hover { background:rgba(0,0,0,.1); }
+.body { font-size:14px; line-height:1.55; max-height:8.2em; overflow:hidden; word-break:break-word; }
+.ln { white-space:pre-wrap; min-height:1.55em; }
+.ln.todo { padding-left:20px; position:relative; }
+.ln.todo::before { content:""; position:absolute; left:0; top:.3em; width:12px; height:12px; border:1.4px solid currentColor; border-radius:3px; }
+.ln.done { color:var(--soft); text-decoration:line-through; }
+.ln.done::before { background:currentColor; }
+.ln.hr { min-height:0; height:1px; background:var(--line); margin:.55em 0; }
+.thumb { max-width:100%; max-height:90px; border-radius:3px; margin-top:6px; display:block; }
+mark { background:rgba(255,200,0,.55); color:inherit; border-radius:2px; }
+.empty { color:#777; font-size:13px; text-align:center; margin-top:40px; line-height:1.7; }
+#acct { position:relative; }
+#bAcct { width:auto; padding:0 8px; gap:6px; display:flex; font-size:12px; color:#555; }
+#bAcct .dot { width:8px; height:8px; border-radius:50%; background:#bbb; flex:0 0 auto; }
+#bAcct.synced .dot { background:#2EA043; } #bAcct.syncing .dot { background:#E3A008; } #bAcct.error .dot { background:#D1242F; }
+#panel { position:absolute; left:0; right:0; top:40px; bottom:0; background:#fff; z-index:20; padding:6px 20px 20px; overflow:auto; }
+#panel h2 { font-size:18px; margin:6px 0 4px; }
+#panel p { font-size:13px; color:#666; line-height:1.6; margin:0 0 14px; }
+#panel label { display:block; font-size:12px; color:#555; margin:10px 0 4px; }
+#panel input { width:100%; height:36px; border:1px solid #ccc; border-radius:5px; padding:0 10px; font:inherit; font-size:14px; outline:none; user-select:text; }
+#panel input:focus { border-color:#555; }
+.btn { height:36px; border:0; border-radius:5px; padding:0 14px; font:inherit; font-size:14px; cursor:pointer; }
+.btn.pri { background:#1F1F1F; color:#fff; width:100%; margin-top:16px; }
+.btn.sec { background:#F0F0F0; color:#1F1F1F; width:100%; margin-top:8px; }
+.btn:disabled { opacity:.5; }
+.link { background:none; border:0; color:#0B62C4; font:inherit; font-size:12.5px; padding:0; margin-top:12px; cursor:pointer; }
+#msg { font-size:13px; margin-top:12px; min-height:18px; line-height:1.5; }
+#msg.err { color:#C42B1C; } #msg.ok { color:#2E7D32; }
+.acctbox { background:#F6F6F6; border-radius:6px; padding:12px 14px; font-size:13px; line-height:1.7; margin:8px 0 6px; word-break:break-all; }
+.hint { font-size:11.5px; color:#888; padding:8px 18px 10px; border-top:1px solid #eee; line-height:1.5; }
+
+body { height:100dvh; padding-top: env(safe-area-inset-top); font-size:16px; -webkit-text-size-adjust:100%; }
+#head { height:50px; } .ic { width:44px; height:40px; } .ic svg { width:20px; height:20px; }
+#bClose { display:none; }
+#bAcct { font-size:13px; }
+h1 { font-size:26px; margin:4px 18px 12px; }
+.search input { height:40px; font-size:16px; }
+.body { font-size:16px; }
+.card { padding:10px 16px 14px; }
+.del { display:grid !important; width:32px; height:28px; }
+#panel { top:calc(50px + env(safe-area-inset-top)); }
+#panel input { height:44px; font-size:16px; }
+.btn { height:46px; font-size:16px; }
+.hint { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+#pIn p:nth-of-type(2) { display:none; }
+</style>
+</head>
+<body>
+<div id="head">
+  <button class="ic" id="bNew" title="새 메모 (Ctrl+N)"><svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg></button>
+  <div class="sp"></div>
+  <button class="ic" id="bAcct" title="계정·동기화"><span class="dot"></span><span id="acctTxt">로그인</span></button>
+  <button class="ic" id="bClose" title="닫기"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3 3 13"/></svg></button>
+</div>
+<div id="panel" hidden>
+  <div id="pOut">
+    <h2>로그인하고 동기화</h2>
+    <p>같은 이메일로 로그인한 PC·아이폰 어디서든 메모가 똑같이 보여요. 처음이면 이메일과 비밀번호를 정해서 <b>가입하기</b>를 누르세요.</p>
+    <label for="em">이메일</label><input id="em" type="email" autocomplete="username" spellcheck="false">
+    <label for="pw">비밀번호 (6자 이상)</label><input id="pw" type="password" autocomplete="current-password">
+    <button class="btn pri" id="doIn">로그인</button>
+    <button class="btn sec" id="doUp">처음이에요 · 가입하기</button>
+    <button class="link" id="doReset">비밀번호를 잊었어요</button>
+  </div>
+  <div id="pIn" hidden>
+    <h2>동기화 켜짐</h2>
+    <div class="acctbox"><span id="who"></span><br><span id="st"></span></div>
+    <p>이 PC의 메모는 자동으로 올라가고, 다른 기기에서 고친 내용도 몇 초 안에 들어와요.</p>
+    <p>아이폰: Safari에서 아래 주소를 열고 <b>공유 → 홈 화면에 추가</b>를 하면 앱처럼 쓸 수 있어요.<br><button class="link" id="phoneUrl" style="margin-top:4px">yhaeeun89-png.github.io/sticky-memo</button></p>
+    <button class="btn sec" id="doOut">로그아웃</button>
+  </div>
+  <div id="msg"></div>
+  <button class="btn sec" id="pClose" style="margin-top:18px">닫기</button>
+</div>
+<h1>스티커 메모</h1>
+<div class="search"><input id="q" placeholder="검색..." spellcheck="false"><svg viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.6"/><path d="M10.3 10.3 14 14"/></svg></div>
+<div id="list"></div>
+<div class="hint">체크박스: <b>[]</b> + 스페이스 · 구분선: <b>---</b> + Enter</div>
+<script src="fb.js"></script>
+<script src="web-api.js"></script>
+<script src="common.js"></script>
+<script src="list.js"></script>
+</body>
+</html>
