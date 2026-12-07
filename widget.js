@@ -128,14 +128,15 @@ function lum(hex) {
 const SIZE_WORDS = { '아주작게': 10.5, '작게': 12, '보통': 0, '크게': 16, '아주크게': 19, '특대': 22 };
 const SIZE_NAMES = ['아주작게', '작게', '보통', '크게', '아주크게', '특대'];
 function parseParam(param) {
-  let size = 0; const rest = [];
+  let size = 0, page = 1; const rest = [];
   for (const tok of (param || '').replace(/아주\s+/g, '아주').split(/[\s,]+/).filter(Boolean)) {
     const k = tok.replace(/\s/g, '');
     if (k in SIZE_WORDS) size = SIZE_WORDS[k];
+    else if (/^([2-4])쪽$|^p([2-4])$|^이어(보기)?$/i.test(k)) { const m = k.match(/[2-4]/); page = m ? +m[0] : 2; }
     else if (/^\d{1,2}(\.\d)?(pt|px)?$/i.test(k) && !/^[0-9a-f]{8}$/i.test(k)) size = Math.min(28, Math.max(9, parseFloat(k)));
     else rest.push(tok);
   }
-  return { query: rest.join(' '), size };
+  return { query: rest.join(' '), size, page };
 }
 
 // ---------- 위젯 그리기 ----------
@@ -198,7 +199,7 @@ function render(note, family, stale, fontSize) {
 
 // ---------- 잠금화면 위젯 ----------
 // accessoryRectangular: 시계 아래 넓은 칸 / accessoryInline: 시계 위 한 줄 / accessoryCircular: 동그라미
-function renderLock(note, family, fontSize) {
+function renderLock(note, family, fontSize, page) {
   const w = new ListWidget();
   w.url = WEB + 'note.html?id=' + encodeURIComponent(note.id);
   const lines = toLines(note.html).filter(l => !l.hr && (l.t || '').trim());
@@ -219,8 +220,11 @@ function renderLock(note, family, fontSize) {
   w.setPadding(0, 0, 0, 0);
   const size = fontSize || 13;
   const max = Math.max(1, Math.floor(70 / (size * 1.2 + 1)));
-  let shown = 0, firstText = true;
-  for (const l of lines) {
+  // 이어보기: 2쪽이면 1쪽에 들어간 줄 다음부터
+  const start = ((page || 1) - 1) * max;
+  const part = lines.slice(start);
+  let shown = 0, firstText = start === 0;
+  for (const l of part) {
     if (shown >= max) break;
     const t = w.addText(l.todo ? (l.done ? '☑︎ ' : '☐ ') + l.t.trim() : l.t.trim());
     t.lineLimit = 1;
@@ -228,15 +232,15 @@ function renderLock(note, family, fontSize) {
     if (l.done) t.textOpacity = 0.5;
     firstText = false; shown++;
   }
-  if (!shown) w.addText('빈 메모');
+  if (!shown) { const e = w.addText(start ? '' : '빈 메모'); e.font = Font.systemFont(size); }
   w.addSpacer();
   return w;
 }
 
 async function buildWidget(param, family) {
-  const { query, size } = parseParam(param);
+  const { query, size, page } = parseParam(param);
   const key = (query || '(최근)') + '|' + family;
-  const draw = (n, stale) => String(family).startsWith('accessory') ? renderLock(n, family, size) : render(n, family, stale, size);
+  const draw = (n, stale) => String(family).startsWith('accessory') ? renderLock(n, family, size, page) : render(n, family, stale, size);
   let note = null;
   try {
     const t = await getToken();
