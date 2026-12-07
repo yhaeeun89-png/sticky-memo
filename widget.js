@@ -1,6 +1,8 @@
 // 스티커 메모 위젯 (Scriptable)
 // - 앱에서 실행: 로그인 / 위젯에 띄울 메모 고르기 / 미리보기
-// - 위젯 Parameter: 메모 코드(8자리) 또는 메모 첫 줄의 단어. 비워두면 가장 최근 메모.
+// - 위젯 Parameter: [메모 코드(8자리) 또는 첫 줄 단어] [글자 크기]
+//   예) a1b2c3d4 크게   /   장보기 18   /   크게   (메모를 비우면 가장 최근 메모)
+//   글자 크기: 아주작게·작게·보통·크게·아주크게 또는 숫자(9~28)
 const API_KEY = 'AIzaSyC7Wc3uWFB_gq7MDJQeX8rPKrnsRw8jgxw';
 const PROJECT = 'sticky-memo-plus';
 const WEB = 'https://yhaeeun89-png.github.io/sticky-memo/';
@@ -96,6 +98,20 @@ function lum(hex) {
     .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
 }
 
+// ---------- Parameter 읽기 ----------
+const SIZE_WORDS = { '아주작게': 10.5, '작게': 12, '보통': 0, '크게': 16, '아주크게': 19, '특대': 22 };
+const SIZE_NAMES = ['아주작게', '작게', '보통', '크게', '아주크게', '특대'];
+function parseParam(param) {
+  let size = 0; const rest = [];
+  for (const tok of (param || '').replace(/아주\s+/g, '아주').split(/[\s,]+/).filter(Boolean)) {
+    const k = tok.replace(/\s/g, '');
+    if (k in SIZE_WORDS) size = SIZE_WORDS[k];
+    else if (/^\d{1,2}(\.\d)?(pt|px)?$/i.test(k) && !/^[0-9a-f]{8}$/i.test(k)) size = Math.min(28, Math.max(9, parseFloat(k)));
+    else rest.push(tok);
+  }
+  return { query: rest.join(' '), size };
+}
+
 // ---------- 위젯 그리기 ----------
 function pick(notes, param) {
   const p = (param || '').trim().toLowerCase();
@@ -110,7 +126,7 @@ function message(text, sub) {
   w.url = WEB;
   return w;
 }
-function render(note, family, stale) {
+function render(note, family, stale, fontSize) {
   const dark = lum(note.color) < 0.22;
   const fg = new Color(dark ? '#F5F5F5' : '#1F1F1F');
   const line = new Color(dark ? '#FFFFFF' : '#000000', dark ? 0.3 : 0.18);
@@ -120,8 +136,10 @@ function render(note, family, stale) {
   const big = family === 'large' || family === 'extraLarge';
   const small = family === 'small';
   w.setPadding(small ? 12 : 14, small ? 12 : 16, small ? 10 : 12, small ? 12 : 16);
-  const size = small ? 12.5 : 13.5;
-  const max = big ? 17 : 6;
+  const size = fontSize || (small ? 12.5 : 13.5);
+  // 위젯 높이(대략)에서 글자 크기로 들어갈 줄 수 계산
+  const H = big ? 330 : 140;
+  const max = Math.max(2, Math.floor((H - 16) / (size * 1.22 + 2)));
   const lines = toLines(note.html);
   let shown = 0, firstText = true;
   for (const l of lines) {
@@ -159,9 +177,10 @@ async function buildWidget(param, family) {
   let notes = res.notes, stale = false;
   if (!notes) { notes = cached(); stale = true; if (!notes) return message('연결할 수 없어요', '인터넷 연결을 확인해 주세요.'); }
   if (!notes.length) return message('메모가 없어요', '눌러서 새 메모를 만들어 보세요.');
-  const n = pick(notes, param);
-  if (!n) return message('메모를 찾을 수 없어요', '"' + param + '"에 맞는 메모가 없어요. 앱에서 다시 골라주세요.');
-  return render(n, family, stale);
+  const { query, size } = parseParam(param);
+  const n = pick(notes, query);
+  if (!n) return message('메모를 찾을 수 없어요', '"' + query + '"에 맞는 메모가 없어요. 앱에서 다시 골라주세요.');
+  return render(n, family, stale, size);
 }
 
 // ---------- 실행 ----------
@@ -184,12 +203,18 @@ if (config.runsInWidget) {
     a.addCancelAction('닫기');
     const i = await a.presentSheet();
     if (i >= 0 && i < list.length) {
-      const n = list[i]; const code = n.id.slice(0, 8);
+      const n = list[i];
+      const fs = new Alert(); fs.title = '글자 크기'; fs.message = '위젯에 보일 글자 크기를 고르세요.';
+      const labels = ['아주 작게', '작게', '보통', '크게', '아주 크게', '특대'];
+      labels.forEach(l => fs.addAction(l));
+      let si = await fs.presentSheet(); if (si < 0) si = 2;
+      const word = SIZE_NAMES[si];
+      const code = n.id.slice(0, 8) + (word === '보통' ? '' : ' ' + word);
       Pasteboard.copy(code);
       const ok = new Alert(); ok.title = '복사했어요: ' + code;
-      ok.message = '「' + title(n) + '」\n\n위젯 편집 → Parameter 에 붙여넣으면 이 메모가 위젯에 떠요.';
+      ok.message = '「' + title(n) + '」 · 글자 ' + labels[si] + '\n\n위젯 편집 → Parameter 에 붙여넣으세요.\n나중에 크기만 바꾸려면 코드 뒤의 단어를 작게·크게·아주크게 또는 숫자(예: 18)로 고치면 돼요.';
       ok.addAction('미리보기'); ok.addCancelAction('확인');
-      if (await ok.presentAlert() === 0) { const w = render(n, 'medium', false); await w.presentMedium(); }
+      if (await ok.presentAlert() === 0) { const w = render(n, 'medium', false, SIZE_WORDS[word]); await w.presentMedium(); }
     } else if (i === list.length) { Keychain.remove(KC); const o = new Alert(); o.title = '로그아웃했어요'; o.addAction('확인'); await o.present(); }
   }
 }
