@@ -71,6 +71,6 @@ function ampm(word, h, colon) {
   if (word === '낮') return h < 6 ? h + 12 : h;
   if (word === '오전' || word === '아침' || word === '새벽') return h === 12 ? 0 : h;
   if (colon) return h;
-  if (h >= 1 && h <= 7) return h + 12; // "3시 회의" → 오후 3시
+  if (h >= 1 && h <= 8) return h + 12; // 오전·오후 없으면: 9~11시 오전, 12~8시 오후
   return h === 24 ? 0 : h;
 }
